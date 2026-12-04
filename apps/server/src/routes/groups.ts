@@ -5,7 +5,13 @@ import type { Content } from '@pisignage/shared';
 import { db, schema } from '../db/index.js';
 import { publish } from '../events.js';
 import { requireAuth } from '../middleware.js';
-import { applyContent, applyRefresh, applyTvPower, devicesForTarget } from '../services/control.js';
+import {
+  applyContent,
+  applyReboot,
+  applyRefresh,
+  applyTvPower,
+  devicesForTarget,
+} from '../services/control.js';
 
 const NameBody = z.object({ name: z.string().min(1) });
 const MembersBody = z.object({ deviceIds: z.array(z.string()) });
@@ -132,6 +138,16 @@ export async function groupRoutes(fastify: FastifyInstance): Promise<void> {
     const ids = await devicesForTarget(req.auth!.orgId, 'group', id);
     let delivered = 0;
     for (const d of ids) if (applyRefresh(d)) delivered++;
+    return { ok: true, devices: ids.length, delivered };
+  });
+
+  // Reboot every online Pi in the group. Offline members are skipped (not queued).
+  fastify.post('/api/groups/:id/reboot', { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!(await ownsGroup(id, req.auth!.orgId))) return reply.code(404).send({ error: 'not_found' });
+    const ids = await devicesForTarget(req.auth!.orgId, 'group', id);
+    let delivered = 0;
+    for (const d of ids) if (applyReboot(d)) delivered++;
     return { ok: true, devices: ids.length, delivered };
   });
 }

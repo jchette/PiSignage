@@ -148,6 +148,16 @@ function GroupCard({
           >
             Refresh
           </button>
+          <button
+            className="ghost"
+            onClick={() => {
+              if (confirm(`Reboot every online device in "${group.name}"?`))
+                act(() => api.rebootGroup(group.id));
+            }}
+            disabled={busy || group.deviceIds.length === 0}
+          >
+            Reboot
+          </button>
         </div>
       </div>
 

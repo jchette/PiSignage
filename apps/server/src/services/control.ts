@@ -80,6 +80,13 @@ export function applyRefresh(deviceId: string): boolean {
   return sendToDevice(deviceId, { t: 'refresh', commandId: nanoid() });
 }
 
+/** Reboot the Pi. Deliberately live-only — never persisted or replayed on
+ *  reconnect (gateway.ts), or a device would reboot-loop every time it came
+ *  back. If the device is offline it's simply not delivered. */
+export function applyReboot(deviceId: string): boolean {
+  return sendToDevice(deviceId, { t: 'reboot', commandId: nanoid() });
+}
+
 /** Resolve a schedule/group target to the concrete device ids in the org. */
 export async function devicesForTarget(
   orgId: string,

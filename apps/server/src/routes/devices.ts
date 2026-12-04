@@ -11,6 +11,7 @@ import { verifyAuthToken } from '../auth.js';
 import {
   applyAutoUpdate,
   applyContent,
+  applyReboot,
   applyRefresh,
   applyTvPower,
   applyTvVolume,
@@ -177,6 +178,17 @@ export async function deviceRoutes(fastify: FastifyInstance): Promise<void> {
     const device = await getOwnedDevice(id, req.auth!.orgId);
     if (!device) return reply.code(404).send({ error: 'not_found' });
     const delivered = applyRefresh(id);
+    return { ok: true, delivered };
+  });
+
+  // Reboot the Pi itself (not just the kiosk). Live-only: 409 if offline,
+  // since there's nothing to queue — see applyReboot.
+  fastify.post('/api/devices/:id/reboot', { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const device = await getOwnedDevice(id, req.auth!.orgId);
+    if (!device) return reply.code(404).send({ error: 'not_found' });
+    const delivered = applyReboot(id);
+    if (!delivered) return reply.code(409).send({ error: 'device_offline' });
     return { ok: true, delivered };
   });
 

@@ -148,7 +148,14 @@ export class Agent {
       console.log('[agent] (dev) would reboot now');
       return;
     }
-    import('node:child_process').then(({ exec }) => exec('sudo reboot'));
+    // `sudo -n` so a missing NOPASSWD rule fails fast instead of hanging on a
+    // password prompt nobody can answer; then fall back to `systemctl reboot`,
+    // which polkit allows for the active (autologin) session user.
+    import('node:child_process').then(({ exec }) =>
+      exec('sudo -n /sbin/reboot || systemctl reboot', (err, _out, stderr) => {
+        if (err) console.error(`[agent] reboot failed: ${stderr || err.message}`);
+      }),
+    );
   }
 
   private startHeartbeat(): void {

@@ -159,6 +159,8 @@ export const api = {
     }),
   refresh: (id: string) =>
     request<{ ok: boolean; delivered: boolean }>(`/api/devices/${id}/refresh`, { method: 'POST' }),
+  reboot: (id: string) =>
+    request<{ ok: boolean; delivered: boolean }>(`/api/devices/${id}/reboot`, { method: 'POST' }),
   deleteDevice: (id: string) =>
     request<{ ok: boolean }>(`/api/devices/${id}`, { method: 'DELETE' }),
 
@@ -187,6 +189,10 @@ export const api = {
     }),
   refreshGroup: (id: string) =>
     request<{ ok: boolean; devices: number; delivered: number }>(`/api/groups/${id}/refresh`, {
+      method: 'POST',
+    }),
+  rebootGroup: (id: string) =>
+    request<{ ok: boolean; devices: number; delivered: number }>(`/api/groups/${id}/reboot`, {
       method: 'POST',
     }),
 
