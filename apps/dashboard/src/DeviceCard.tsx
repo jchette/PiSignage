@@ -187,8 +187,14 @@ export function DeviceCard({ device, onChanged }: { device: Device; onChanged: (
           >
             Off
           </button>
+        </div>
+      </div>
+
+      <div className="field">
+        <span>Browser</span>
+        <div className="card-actions">
           <button className="ghost" onClick={() => act(() => api.refresh(device.id))} disabled={busy}>
-            Refresh
+            Restart browser
           </button>
           <button
             className="ghost"
@@ -216,17 +222,6 @@ export function DeviceCard({ device, onChanged }: { device: Device; onChanged: (
       </div>
 
       <div className="card-actions">
-        <button
-          className="ghost"
-          onClick={() => {
-            if (confirm(`Reboot "${device.name}"? The screen will be down for about a minute.`))
-              act(() => api.reboot(device.id));
-          }}
-          disabled={busy || device.status !== 'online'}
-          title={device.status !== 'online' ? 'Device is offline' : undefined}
-        >
-          Reboot
-        </button>
         <button
           className="ghost danger"
           onClick={() => {
