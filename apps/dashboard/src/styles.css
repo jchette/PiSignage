@@ -650,3 +650,13 @@ label {
   gap: 10px;
   margin-top: 6px;
 }
+
+/* ── Settings: connected AI apps ─────────────────────────── */
+.connected-app {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}

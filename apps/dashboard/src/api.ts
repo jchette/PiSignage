@@ -73,6 +73,17 @@ export interface Org {
   timezone: string;
 }
 
+/** An AI app (Claude, ChatGPT, …) connected to the MCP endpoint via OAuth.
+ *  Hand-mirrored from apps/server/src/routes/oauth.ts (GET /api/oauth/grants). */
+export interface ConnectedApp {
+  id: string;
+  clientName: string;
+  userEmail: string;
+  canControl: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
 const TOKEN_KEY = 'pisignage.token';
 
 export function getToken(): string | null {
@@ -230,6 +241,12 @@ export const api = {
   getOrg: () => request<{ org: Org }>('/api/org'),
   updateOrg: (patch: Partial<Pick<Org, 'name' | 'timezone'>>) =>
     request<{ org: Org }>('/api/org', { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  // --- Connected AI apps (MCP OAuth grants) ---
+  listConnectedApps: () =>
+    request<{ mcpUrl: string; grants: ConnectedApp[] }>('/api/oauth/grants'),
+  revokeConnectedApp: (id: string) =>
+    request<{ ok: boolean }>(`/api/oauth/grants/${id}`, { method: 'DELETE' }),
 };
 
 /** Open the SSE stream for live device updates. Token goes in the query string. */

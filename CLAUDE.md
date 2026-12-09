@@ -44,12 +44,22 @@ npm run db:seed -w @pisignage/server   # creates org + admin user
   (values live in Railway's dashboard → server service → Variables) or use
   `railway run npm run db:push -w @pisignage/server`.
 - `npx railway ...` silently resolves to the wrong package — npm's unscoped
-  `railway` is an unrelated third-party "Railway TypeScript SDK", not
-  Railway.app's CLI, and it fails in confusing ways (e.g. `railway login`
-  errors about a missing `.railway/railway.ts` instead of opening a browser).
-  Use `npx @railway/cli ...` (or `npm i -g @railway/cli`) instead. Login is
-  interactive (opens a browser) and `link` needs `--project PiSignage` in a
-  non-interactive shell.
+  `railway` is Railway's *TypeScript SDK* (a root devDependency here, used
+  only by `.railway/railway.ts`), not the CLI, and it fails in confusing ways
+  (e.g. `railway login` errors about a missing `.railway/railway.ts` instead
+  of opening a browser). Use `npx @railway/cli ...` (or `npm i -g
+  @railway/cli`) instead. Login is interactive (opens a browser) and `link`
+  needs `--project PiSignage` in a non-interactive shell. On Windows
+  PowerShell use `npx.cmd`/`npm.cmd` if script execution is disabled.
+- **Railway service settings are infrastructure-as-code** in
+  `.railway/railway.ts` (migrated from the deprecated `railway.toml`). A git
+  push does not change them: edit the file, then `npx @railway/cli config
+  plan` and `config apply` (env vars are deliberately unmanaged — secrets
+  stay in the Railway dashboard). From Git Bash, `config plan/apply` fails
+  with a bogus "requires Railway CLI 5.42.1 or newer": the SDK checks the
+  version by running `$_ --version`, and Git Bash's `$_` is the previous
+  command. Run the CLI binary directly with `_` pointing at it (or use
+  PowerShell/cmd with the CLI installed globally).
 - If this working copy lives inside a cloud-synced folder (e.g. Synology
   Drive), git operations can transiently fail with `unable to append to
   '.git/logs/...'` because the sync client briefly locks the file. Just retry
@@ -59,8 +69,8 @@ npm run db:seed -w @pisignage/server   # creates org + admin user
   `packages/shared/**`. A push that only touches `apps/agent/**` or root docs
   (README, CLAUDE.md) gets silently skipped — Railway shows "no changes to
   watched files" on the deployment if you check. That's expected, not a
-  problem to fix, since none of those paths affect what `railway.toml`
-  builds/runs. If a deploy is unexpectedly skipped despite touching a watched
+  problem to fix, since none of those paths affect what the server service
+  builds/runs (watch paths live in `.railway/railway.ts`). If a deploy is unexpectedly skipped despite touching a watched
   path, or you need to force one, use the dashboard's manual deploy trigger.
 
 ## Architecture
@@ -156,9 +166,10 @@ same overnight window; devices ride it out via the existing WS
 reconnect-with-backoff + replay logic (`agent.ts`/`gateway.ts`), and
 `ChromiumDisplay.show()`'s skip-relaunch-if-unchanged logic (see above) means
 the kiosk doesn't flash. The restart is a clean `app.close()` +
-`process.exit(0)`, which is why `railway.toml`'s `restartPolicyType` is
-`"always"` and not the more typical `"on_failure"` — that policy explicitly
-ignores exit code 0. If `@libsql/client` ships a real fix, both this and the
+`process.exit(0)`, which is why `.railway/railway.ts`'s `restartPolicyType`
+is `"ALWAYS"` and not the more typical `"ON_FAILURE"` — that policy explicitly
+ignores exit code 0. (`railway config migrate` silently dropped this setting
+when converting from `railway.toml`; it was added back by hand.) If `@libsql/client` ships a real fix, both this and the
 restart policy can go.
 
 **Dashboard types are hand-mirrored, not shared.** `apps/dashboard/src/api.ts`
@@ -168,3 +179,38 @@ generated/shared type between server and dashboard, so a new field on one
 side needs a matching manual edit on the other. Live updates use SSE
 (`events.ts` → `openEventStream`) purely as a refetch trigger — the dashboard
 never inspects the event payload, it just re-calls `listDevices()`.
+
+**MCP endpoint for AI agents** (`/mcp`, Streamable HTTP, stateless — a fresh
+`McpServer` per POST, so no session store and it survives the daily restart).
+Tools live in `apps/server/src/mcp/server.ts`: read tools (`fleet_summary`,
+`get_player`, `list_alerts`, `server_health`, `list_schedules`) plus control
+tools (`restart_player_browser`, `set_tv_power`) that are only registered
+when the grant has the `pisignage.control` scope and go through
+`services/control.ts` like the dashboard. Player alert thresholds in
+`services/health.ts` are hand-mirrored from the dashboard's `metrics.ts`
+(same no-shared-code rule as the types above); server memory/CPU comes from an
+in-process sampler (`services/server-metrics.ts`, cgroup memory preferred over
+RSS, 24h ring buffer reset by the daily restart).
+Auth is a self-contained OAuth 2.1 server in `routes/oauth.ts` (RFC 9728/8414
+discovery, dynamic client registration, PKCE S256, rotating refresh tokens):
+users sign in on a server-rendered page with their dashboard credentials.
+Redirects are allowlisted to Claude/ChatGPT hosts + loopback
+(`MCP_OAUTH_REDIRECT_HOSTS` adds more). MCP access tokens are signed with a
+key *derived* from `JWT_SECRET`, so they're never accepted by the dashboard API
+and vice versa. Each access token carries its grant id and `/mcp` checks the
+`oauth_grants` row still exists, so Settings → Connected AI apps → Revoke cuts
+an app off immediately. Issuer/resource URLs come from `PUBLIC_BASE_URL`
+(normalized in `config.ts` — prod's value has no scheme).
+
+### More environment gotchas
+
+- `npm install` can't create the workspace symlinks when this working copy is
+  on the NAS share (`EUNKNOWN ... symlink`), which is also why
+  `node_modules/@pisignage/*` show up empty and `npm run build` fails here for
+  agent/server. To change dependencies, use `npm install <pkg> -w <ws>
+  --package-lock-only` (touches only package.json + lockfile), then build/test
+  in a copy of the repo on a local disk (`npm ci` there works).
+- Don't let the server's `zod` resolve to exactly 3.25.0: that release is
+  broken (ships only `src/`, no `dist/`) and crashes the server at startup with
+  `ERR_MODULE_NOT_FOUND .../zod/dist/esm/index.js`. It's pinned `^3.25.76`
+  (the MCP SDK needs >= 3.25).

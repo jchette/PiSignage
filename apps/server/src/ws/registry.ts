@@ -50,3 +50,8 @@ export function sendToDevice(deviceId: string, message: ServerMessage): boolean 
     return false;
   }
 }
+
+/** How many devices have a live socket right now (for server health). */
+export function connectedDeviceCount(): number {
+  return connections.size;
+}

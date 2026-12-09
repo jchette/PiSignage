@@ -48,8 +48,11 @@ npm run db:seed  -w @pisignage/server   # create org + admin user
 ## 3. Create the Railway service
 
 1. Railway → **New Project** → **Deploy from GitHub repo** → pick `jchette/PiSignage`.
-2. Railway reads `railway.toml` automatically (Nixpacks build, `/health` healthcheck,
-   start = the server). No Dockerfile needed.
+2. Service settings (Nixpacks build, `/health` healthcheck, start = the server,
+   restart policy `ALWAYS`, watch paths) live in `.railway/railway.ts`. Apply them
+   with `npx @railway/cli link`, then `npx @railway/cli config plan` and
+   `npx @railway/cli config apply` (a git push alone doesn't apply them). No
+   Dockerfile needed.
 3. **Variables** → add:
 
    | Variable | Value |
@@ -61,7 +64,7 @@ npm run db:seed  -w @pisignage/server   # create org + admin user
    | `ADMIN_PASSWORD` | same as you seeded |
    | `ORG_NAME` | your org name |
    | `NODE_ENV` | `production` |
-   | `PUBLIC_BASE_URL` | the Railway URL (fill after step 4) |
+   | `PUBLIC_BASE_URL` | the Railway URL (fill after step 4). The MCP endpoint's OAuth issuer/resource URLs are built from it, so it must be the exact public origin (a bare host gets `https://` added) |
 
    `PORT` is injected by Railway automatically — don't set it. `CORS_ORIGINS` is not
    needed while the dashboard is same-origin.
@@ -112,3 +115,9 @@ restore unattended, same as on the LAN.
   the Pi).
 - **Redeploys**: every push to `main` triggers a Railway build. The schema is managed
   separately via `db:push` (step 2) — re-run it after any schema change.
+- **MCP endpoint for AI agents**: `https://<your-app>/mcp` (also shown in the dashboard
+  under Settings → Connected AI apps). Add it as a custom connector in Claude.ai or
+  ChatGPT; it signs in with a dashboard account via OAuth. Optional variables:
+  `MCP_OAUTH_REDIRECT_HOSTS` (extra comma-separated hosts allowed as OAuth redirect
+  targets, beyond Claude/ChatGPT/localhost) and `SERVER_MEMORY_LIMIT_MB` (fallback for
+  the memory % when the container's cgroup limit can't be read; default 1000).

@@ -10,6 +10,8 @@ import { config } from './config.js';
 import { authRoutes } from './routes/auth.js';
 import { deviceRoutes } from './routes/devices.js';
 import { groupRoutes } from './routes/groups.js';
+import { mcpRoutes } from './routes/mcp.js';
+import { oauthRoutes } from './routes/oauth.js';
 import { orgRoutes } from './routes/org.js';
 import { pairingRoutes } from './routes/pairing.js';
 import { scheduleRoutes } from './routes/schedules.js';
@@ -48,6 +50,9 @@ export async function buildApp() {
   await app.register(scheduleRoutes);
   await app.register(userRoutes);
   await app.register(orgRoutes);
+  // MCP endpoint for AI agents (Claude, ChatGPT) + the OAuth server it uses.
+  await app.register(oauthRoutes);
+  await app.register(mcpRoutes);
   await app.register(registerDeviceGateway);
 
   // Serve the built React dashboard from the same origin (no CORS, single deploy).

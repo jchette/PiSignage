@@ -28,7 +28,9 @@ if [ "$before" = "$after" ]; then
 fi
 
 echo "[self-update] $before -> $after"
-npm install
+# --no-save keeps the tracked package-lock.json untouched, so the build isn't
+# stamped "-dirty" (same reasoning as install.sh).
+npm install --no-save
 npm run build -w @pisignage/shared
 npm run build -w @pisignage/agent
 echo "[self-update] build ok, exiting for restart"

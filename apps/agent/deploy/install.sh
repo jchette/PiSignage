@@ -95,7 +95,10 @@ else
 fi
 say "Installing dependencies and building (this takes a couple of minutes)"
 cd "$REPO_DIR"
-npm install
+# --no-save: don't rewrite the tracked package-lock.json (npm on the Pi tends to
+# re-resolve it), which would leave the checkout dirty and stamp every build's
+# AGENT_VERSION with "-dirty" (see apps/agent/scripts/stamp-version.mjs).
+npm install --no-save
 npm run build -w @pisignage/shared
 npm run build -w @pisignage/agent
 

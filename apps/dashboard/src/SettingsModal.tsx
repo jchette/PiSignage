@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, type Org } from './api.ts';
+import { ConnectedApps } from './ConnectedApps.tsx';
 
 // Browsers (and our server's Intl) accept the full IANA list. Fall back to a
 // short common set if the runtime lacks Intl.supportedValuesOf.
@@ -67,6 +68,8 @@ export function SettingsModal({ org, onClose, onSaved }: {
         <p className="muted small">
           Schedules fire at their wall-clock time in this zone.
         </p>
+
+        <ConnectedApps />
 
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">

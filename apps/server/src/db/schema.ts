@@ -187,5 +187,85 @@ export const schedules = sqliteTable(
   }),
 );
 
-export const schema = { orgs, users, devices, pairingSessions, groups, deviceGroups, schedules };
+// ---------------------------------------------------------------------------
+// OAuth 2.1 for the MCP endpoint (/mcp), so Claude.ai / ChatGPT connectors can
+// sign in with a dashboard account. See src/routes/oauth.ts.
+// ---------------------------------------------------------------------------
+
+/** A dynamically registered OAuth client (RFC 7591) — one per connector setup. */
+export const oauthClients = sqliteTable('oauth_clients', {
+  // The public client_id.
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  redirectUris: text('redirect_uris', { mode: 'json' }).$type<string[]>().notNull(),
+  // 'none' (public client + PKCE) | 'client_secret_post' | 'client_secret_basic'
+  tokenEndpointAuthMethod: text('token_endpoint_auth_method').notNull().default('none'),
+  // sha256 of the client secret, for confidential clients only.
+  secretHash: text('secret_hash'),
+  createdAt: integer('created_at', { mode: 'timestamp' })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+/** Single-use authorization codes (10-minute lifetime). Stored hashed. */
+export const oauthCodes = sqliteTable('oauth_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  clientId: text('client_id')
+    .notNull()
+    .references(() => oauthClients.id, { onDelete: 'cascade' }),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  orgId: text('org_id')
+    .notNull()
+    .references(() => orgs.id, { onDelete: 'cascade' }),
+  redirectUri: text('redirect_uri').notNull(),
+  codeChallenge: text('code_challenge').notNull(),
+  scope: text('scope').notNull(),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
+});
+
+/**
+ * A user's approval of one client: holds the (rotating, hashed) refresh token.
+ * Access tokens carry the grant id and are rejected once the grant is gone, so
+ * deleting a row (dashboard "Revoke") cuts the connector off immediately.
+ */
+export const oauthGrants = sqliteTable(
+  'oauth_grants',
+  {
+    id: text('id').primaryKey().$defaultFn(randomUUID),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => oauthClients.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    orgId: text('org_id')
+      .notNull()
+      .references(() => orgs.id, { onDelete: 'cascade' }),
+    scope: text('scope').notNull(),
+    refreshTokenHash: text('refresh_token_hash').notNull().unique(),
+    refreshExpiresAt: integer('refresh_expires_at', { mode: 'timestamp' }).notNull(),
+    lastUsedAt: integer('last_used_at', { mode: 'timestamp' }),
+    createdAt: integer('created_at', { mode: 'timestamp' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => ({
+    orgIdx: index('oauth_grants_org_idx').on(t.orgId),
+  }),
+);
+
+export const schema = {
+  orgs,
+  users,
+  devices,
+  pairingSessions,
+  groups,
+  deviceGroups,
+  schedules,
+  oauthClients,
+  oauthCodes,
+  oauthGrants,
+};
 export { sql };
