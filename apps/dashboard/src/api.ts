@@ -9,6 +9,8 @@ export interface DeviceMetrics {
   throttledFlags: number | null;
   osUpdateCheckedAt: string | null;
   rebootPending: boolean | null;
+  /** What the kiosk is actually showing (agent watchdog); null = not reported. */
+  displayState: 'ok' | 'error-page' | 'unknown' | null;
   at: string | null;
 }
 

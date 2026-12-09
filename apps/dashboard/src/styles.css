@@ -449,6 +449,10 @@ label {
   flex-direction: column;
   gap: 6px;
 }
+/* Odd tile count: let the last tile span the row instead of leaving a hole. */
+.metric:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
 .metric-top {
   display: flex;
   align-items: baseline;

@@ -128,6 +128,7 @@ export async function registerDeviceGateway(fastify: FastifyInstance): Promise<v
               osUpdateCheckedAt:
                 msg.osUpdateCheckedAt != null ? new Date(msg.osUpdateCheckedAt) : null,
               rebootPending: msg.rebootPending ?? null,
+              displayState: msg.displayState ?? null,
               metricsAt: new Date(),
             })
             .where(eq(schema.devices.id, deviceId));

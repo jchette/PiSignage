@@ -7,6 +7,8 @@ import {
   powerHealth,
   rebootHealth,
   relTime,
+  screenHealth,
+  screenMetric,
   tempLevel,
   updateCheckLevel,
   type Level,
@@ -55,6 +57,10 @@ export function DeviceCard({ device, onChanged }: { device: Device; onChanged: (
   const dirty = url !== currentUrl;
   const power = powerHealth(m.throttledFlags);
   const reboot = rebootHealth(m.rebootPending);
+  // What's actually on screen. A stale value from before the device went
+  // offline isn't meaningful, so only alert while it's connected.
+  const screen = device.status === 'online' ? screenHealth(m.displayState) : null;
+  const screenTile = screenMetric(m.displayState);
 
   // Worst severity across health signals drives the card's left signal rail.
   const worst = worstLevel([
@@ -63,6 +69,7 @@ export function DeviceCard({ device, onChanged }: { device: Device; onChanged: (
     pctLevel(m.diskUsedPct),
     power?.level ?? 'ok',
     reboot?.level ?? 'ok',
+    screen?.level ?? 'ok',
   ]);
   const rail =
     device.status === 'offline'
@@ -86,6 +93,9 @@ export function DeviceCard({ device, onChanged }: { device: Device; onChanged: (
         <span className={`status ${device.status}`}>{device.status}</span>
       </div>
 
+      {screen && (
+        <div className={`power-alert ${screen.level}`}>{screen.label}</div>
+      )}
       {power && (
         <div className={`power-alert ${power.level}`}>{power.label}</div>
       )}
@@ -109,6 +119,7 @@ export function DeviceCard({ device, onChanged }: { device: Device; onChanged: (
             level={pctLevel(m.diskUsedPct)}
             gauge={m.diskUsedPct}
           />
+          <Metric label="Screen" value={screenTile.value} level={screenTile.level} />
           <Metric label="Last seen" value={relTime(device.lastSeenAt)} />
           <Metric
             label="Last update"

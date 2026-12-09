@@ -14,6 +14,9 @@ export const config = {
     process.env.PISIGNAGE_KIOSK_CMD ??
     'chromium --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs ' +
       '--disable-infobars --disable-session-crashed-bubble --password-store=basic {url}',
+  // Local-only Chromium DevTools port the page-health watchdog polls. Ignored
+  // if a custom PISIGNAGE_KIOSK_CMD sets its own --remote-debugging-port.
+  devtoolsPort: Number(process.env.PISIGNAGE_DEVTOOLS_PORT ?? 9222),
   agentVersion: AGENT_VERSION,
   heartbeatMs: 15000,
   // How often to check for updates when a device has auto-update enabled.

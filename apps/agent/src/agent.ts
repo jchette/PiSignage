@@ -176,6 +176,7 @@ export class Agent {
       t: 'heartbeat',
       currentContent: this.currentContent,
       tvState: this.tvState,
+      displayState: this.display.getDisplayState?.(),
       agentVersion: config.agentVersion,
       ...metrics,
     });

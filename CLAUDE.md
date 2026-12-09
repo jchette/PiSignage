@@ -115,6 +115,15 @@ skip that flashes the kiosk and resets any client-side state the loaded page
 was keeping. A crashed Chromium process is auto-respawned after a fixed
 delay (`RESPAWN_DELAY_MS`). `showPairingCode`/`refresh` bypass the skip
 logic deliberately — they're explicit actions that should always reload.
+Because a failed page load leaves Chromium *running* on its
+`chrome-error://` page (no exit, so no respawn; same URL, so the replay is
+skipped), a **page-health watchdog** in the same file polls a localhost-only
+DevTools port (`--remote-debugging-port`, which needs the dedicated
+`--user-data-dir` profile under the state dir) every 30s, and calls
+`refresh()` once the target URL answers again — never during an outage, with
+backoff if relaunching doesn't clear it. Its result goes up the heartbeat as
+`displayState` (`ok`/`error-page`/`unknown`) so the dashboard shows what's
+actually on screen, not just the desired content.
 
 **Fleet lifecycle has two independent update mechanisms**, don't conflate
 them:

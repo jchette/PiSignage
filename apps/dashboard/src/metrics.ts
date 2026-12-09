@@ -64,6 +64,31 @@ export function rebootHealth(pending: boolean | null): PowerHealth | null {
   return pending ? { level: 'warn', label: 'Reboot pending' } : null;
 }
 
+/** Alert for what the kiosk is actually showing. Only meaningful while the
+ *  device shows a URL — blank content / older agents report null. */
+export function screenHealth(state: DeviceMetrics['displayState']): PowerHealth | null {
+  if (state === 'error-page') return { level: 'crit', label: 'Kiosk stuck on browser error page' };
+  if (state === 'unknown') return { level: 'warn', label: 'Screen state unknown' };
+  return null;
+}
+
+/** Label/severity for the "Screen" metric tile. */
+export function screenMetric(state: DeviceMetrics['displayState']): {
+  value: string;
+  level: Level;
+} {
+  switch (state) {
+    case 'ok':
+      return { value: 'OK', level: 'ok' };
+    case 'error-page':
+      return { value: 'Error page', level: 'crit' };
+    case 'unknown':
+      return { value: 'Unknown', level: 'warn' };
+    default:
+      return { value: '—', level: 'ok' };
+  }
+}
+
 /** Severity for how long it's been since the daily OS-update check last ran
  *  (cadence is daily, so give it slack before flagging anything). */
 export function updateCheckLevel(iso: string | null): Level {

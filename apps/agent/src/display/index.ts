@@ -1,5 +1,5 @@
 import os from 'node:os';
-import type { Content } from '@pisignage/shared';
+import type { Content, DisplayState } from '@pisignage/shared';
 import { config } from '../config.js';
 import { ConsoleDisplay } from './console.js';
 import { ChromiumDisplay } from './chromium.js';
@@ -9,6 +9,9 @@ export interface Display {
   show(content: Content, zoom?: number): Promise<void>;
   refresh(): Promise<void>;
   showPairingCode(code: string, serverUrl: string): Promise<void>;
+  /** What's actually on screen, for the heartbeat. Undefined when not
+   *  applicable (blank content, or a backend with no real browser). */
+  getDisplayState?(): DisplayState | undefined;
 }
 
 export function createDisplay(): Display {

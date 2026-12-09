@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import type { Content, TvState } from '@pisignage/shared';
+import type { Content, DisplayState, TvState } from '@pisignage/shared';
 
 /** What a schedule does when it fires: set content, or switch TV power. */
 export type SchedulePayload = Content | { on: boolean };
@@ -80,6 +80,9 @@ export const devices = sqliteTable(
     // patch is waiting on a reboot to take effect. See packages/shared/protocol.
     osUpdateCheckedAt: integer('os_update_checked_at', { mode: 'timestamp' }),
     rebootPending: integer('reboot_pending', { mode: 'boolean' }),
+    // What the kiosk is actually showing per the agent's page-health watchdog
+    // ('ok' | 'error-page' | 'unknown'); null for blank content / older agents.
+    displayState: text('display_state').$type<DisplayState>(),
     metricsAt: integer('metrics_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' })
       .notNull()

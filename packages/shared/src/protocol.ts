@@ -20,6 +20,14 @@ export const PROTOCOL_VERSION = 1;
 export const TvStateSchema = z.enum(['on', 'off', 'unknown']);
 export type TvState = z.infer<typeof TvStateSchema>;
 
+/** What the kiosk browser is *actually* showing, as probed by the agent's
+ *  page-health watchdog over Chromium DevTools — distinct from the desired
+ *  content. `error-page` = stuck on Chromium's "This site can't be reached"
+ *  (chrome-error://); `unknown` = DevTools not answering (e.g. browser still
+ *  starting, or launched without remote debugging). */
+export const DisplayStateSchema = z.enum(['ok', 'error-page', 'unknown']);
+export type DisplayState = z.infer<typeof DisplayStateSchema>;
+
 export const DeviceStatusSchema = z.enum(['online', 'offline']);
 export type DeviceStatus = z.infer<typeof DeviceStatusSchema>;
 
@@ -61,6 +69,9 @@ export const HeartbeatSchema = z.object({
   osUpdateCheckedAt: z.number().optional(),
   // True when a patch is waiting on a reboot to take effect (/run/reboot-required).
   rebootPending: z.boolean().optional(),
+  // What's actually on screen (see DisplayStateSchema). Absent when the content
+  // is blank or the agent has no real browser (console display / older agent).
+  displayState: DisplayStateSchema.optional(),
   agentVersion: z.string().optional(),
 });
 

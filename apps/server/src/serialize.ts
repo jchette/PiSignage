@@ -26,6 +26,7 @@ export function serializeDevice(row: DeviceRow) {
       throttledFlags: row.throttledFlags ?? null,
       osUpdateCheckedAt: row.osUpdateCheckedAt?.toISOString() ?? null,
       rebootPending: row.rebootPending ?? null,
+      displayState: row.displayState ?? null,
       at: row.metricsAt?.toISOString() ?? null,
     },
     createdAt: row.createdAt.toISOString(),

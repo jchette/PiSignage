@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Content } from '@pisignage/shared';
+import type { Content, DisplayState } from '@pisignage/shared';
 import { config } from '../config.js';
 import type { Display } from './index.js';
 
@@ -11,10 +11,30 @@ import type { Display } from './index.js';
  * relaunches the browser — simple and robust for Phase 1; we can move to
  * remote-debugging-port navigation later to avoid the flash.
  *
+ * Page-health watchdog: a process-exit respawn alone isn't enough — when the
+ * page load fails (network/server outage), Chromium stays up showing its
+ * "This site can't be reached" page (chrome-error://) and never retries, and
+ * show()'s skip-if-unchanged logic means a set_content replay won't fix it
+ * either. So Chromium is launched with a localhost-only DevTools port, and
+ * every WATCHDOG_INTERVAL_MS we ask it what the page is actually showing. On an
+ * error page we relaunch via refresh() — but only once the target URL answers
+ * again, so an ongoing outage doesn't cause a relaunch loop — with exponential
+ * backoff if relaunching doesn't clear it.
+ *
  * NOTE: the exact kiosk command is tuned live on the Pi 5 (PISIGNAGE_KIOSK_CMD).
  */
 /** Delay before relaunching a crashed kiosk browser (mild throttle vs. hot-loop). */
 const RESPAWN_DELAY_MS = 3000;
+/** How often the watchdog checks what's on screen. */
+const WATCHDOG_INTERVAL_MS = 30_000;
+/** Don't judge a page this soon after launch — it may still be loading. */
+const LAUNCH_GRACE_MS = 20_000;
+const DEVTOOLS_TIMEOUT_MS = 3000;
+const REACHABILITY_TIMEOUT_MS = 8000;
+/** Backoff between recovery attempts that didn't clear the error page:
+ *  30s, 1m, 2m, 4m, 8m, then capped at 10m. */
+const RECOVERY_BACKOFF_BASE_MS = 30_000;
+const RECOVERY_BACKOFF_MAX_MS = 10 * 60_000;
 
 export class ChromiumDisplay implements Display {
   private child: ChildProcess | null = null;
@@ -23,10 +43,52 @@ export class ChromiumDisplay implements Display {
   /** URL/zoom actually running under `child` — null whenever nothing is live. */
   private runningUrl: string | null = null;
   private runningZoom = 1;
+  private launchedAt = 0;
+
+  // --- page-health watchdog state ---
+  private readonly devtoolsPort: number;
+  /** Extra Chromium flags (DevTools port + dedicated profile) not already in
+   *  the kiosk command template. */
+  private readonly extraFlags: string;
+  private displayState: DisplayState = 'unknown';
+  private checking = false;
+  /** Recovery relaunches since the page was last seen healthy. */
+  private recoveryAttempts = 0;
+  /** Earliest time the next recovery relaunch is allowed (backoff). */
+  private nextRecoveryAt = 0;
+
+  constructor() {
+    const cmd = config.kioskCmd;
+    const portMatch = cmd.match(/--remote-debugging-port[= ](\d+)/);
+    this.devtoolsPort = portMatch ? Number(portMatch[1]) : config.devtoolsPort;
+    const flags: string[] = [];
+    if (!portMatch) flags.push(`--remote-debugging-port=${this.devtoolsPort}`);
+    // Recent Chromium refuses remote debugging on the default profile, so the
+    // kiosk gets its own. A custom command that already picks one keeps it.
+    if (!/--user-data-dir[= ]/.test(cmd)) {
+      const profileDir = path.join(config.stateDir, 'chromium-profile');
+      flags.push(`--user-data-dir=${shellQuote(profileDir)}`);
+    }
+    this.extraFlags = flags.join(' ');
+    setInterval(() => void this.checkPageHealth(), WATCHDOG_INTERVAL_MS);
+  }
+
+  getDisplayState(): DisplayState | undefined {
+    return this.currentContent?.type === 'url' ? this.displayState : undefined;
+  }
 
   async show(content: Content, zoom = 1): Promise<void> {
+    const prev = this.currentContent;
     this.currentContent = content;
     this.currentZoom = zoom;
+    // New content starts with a clean slate (no inherited backoff).
+    if (
+      content.type !== prev?.type ||
+      (content.type === 'url' && prev?.type === 'url' && content.url !== prev.url)
+    ) {
+      this.recoveryAttempts = 0;
+      this.nextRecoveryAt = 0;
+    }
     if (content.type === 'blank') {
       this.kill();
       return;
@@ -57,10 +119,13 @@ export class ChromiumDisplay implements Display {
     this.kill();
     this.runningUrl = url;
     this.runningZoom = zoom;
-    // A device-scale-factor other than 1 goes in as a Chromium flag ahead of the
-    // URL — valid anywhere before the trailing positional URL argument, so it
-    // works regardless of how a custom PISIGNAGE_KIOSK_CMD orders its flags.
-    const target = zoom !== 1 ? `--force-device-scale-factor=${zoom} ${url}` : url;
+    this.launchedAt = Date.now();
+    // Extra Chromium flags go in ahead of the URL — valid anywhere before the
+    // trailing positional URL argument, so this works regardless of how a
+    // custom PISIGNAGE_KIOSK_CMD orders its flags.
+    const flags = [this.extraFlags];
+    if (zoom !== 1) flags.push(`--force-device-scale-factor=${zoom}`);
+    const target = `${flags.filter(Boolean).join(' ')} ${url}`.trim();
     const cmd = config.kioskCmd.replace('{url}', target);
     // Launch via shell (so the command template works as written) and detached,
     // which puts chromium in its own process group we can kill wholesale.
@@ -105,6 +170,112 @@ export class ChromiumDisplay implements Display {
     }
   }
 
+  /** One watchdog tick. Only acts on URL content that's actually running —
+   *  not blank, not the pairing page, not mid-respawn, not right after launch. */
+  private async checkPageHealth(): Promise<void> {
+    const content = this.currentContent;
+    if (this.checking || content?.type !== 'url') return;
+    if (!this.child || this.runningUrl !== content.url) return;
+    if (Date.now() - this.launchedAt < LAUNCH_GRACE_MS) return;
+
+    // A result is stale if the content changed or the browser was relaunched
+    // while we awaited. Compared by URL, not object identity: a WS reconnect
+    // replays set_content as a fresh object with the same URL — which happens
+    // exactly when the network comes back — and that mustn't void the check.
+    const launchedAt = this.launchedAt;
+    const isStale = () =>
+      this.currentContent?.type !== 'url' ||
+      this.currentContent.url !== content.url ||
+      this.launchedAt !== launchedAt;
+
+    this.checking = true;
+    try {
+      const pageUrl = await this.probePageUrl();
+      if (isStale()) return;
+
+      const prev = this.displayState;
+      if (pageUrl == null) {
+        if (prev !== 'unknown') {
+          console.error(
+            `[kiosk] DevTools not answering on 127.0.0.1:${this.devtoolsPort}; display state unknown`,
+          );
+        }
+        this.displayState = 'unknown';
+        return;
+      }
+
+      if (!pageUrl.startsWith('chrome-error://')) {
+        if (prev === 'error-page') {
+          console.log(
+            `[kiosk] recovered: page healthy again after ${this.recoveryAttempts} relaunch(es) (${pageUrl})`,
+          );
+        } else if (prev === 'unknown') {
+          console.log(`[kiosk] page healthy (${pageUrl})`);
+        }
+        this.displayState = 'ok';
+        this.recoveryAttempts = 0;
+        this.nextRecoveryAt = 0;
+        return;
+      }
+
+      this.displayState = 'error-page';
+      if (prev !== 'error-page') {
+        console.error(
+          `[kiosk] detected browser error page (${pageUrl}) while showing ${content.url}`,
+        );
+      }
+
+      const now = Date.now();
+      if (now < this.nextRecoveryAt) {
+        const waitS = Math.round((this.nextRecoveryAt - now) / 1000);
+        console.error(
+          `[kiosk] still on error page after ${this.recoveryAttempts} relaunch(es); backing off, next attempt in ~${waitS}s`,
+        );
+        return;
+      }
+
+      const reachable = await isReachable(content.url);
+      if (isStale()) return;
+      if (!reachable) {
+        console.error(`[kiosk] target ${content.url} still unreachable; waiting before relaunch`);
+        return;
+      }
+
+      this.recoveryAttempts += 1;
+      const backoff = Math.min(
+        RECOVERY_BACKOFF_BASE_MS * 2 ** (this.recoveryAttempts - 1),
+        RECOVERY_BACKOFF_MAX_MS,
+      );
+      this.nextRecoveryAt = Date.now() + backoff;
+      console.error(
+        `[kiosk] target ${content.url} is reachable again; relaunching browser (attempt ${this.recoveryAttempts})`,
+      );
+      await this.refresh();
+    } catch (err) {
+      console.error('[kiosk] watchdog check failed:', err);
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  /** URL of the kiosk's page target per DevTools, or null if DevTools didn't
+   *  answer / reported no page. */
+  private async probePageUrl(): Promise<string | null> {
+    try {
+      const res = await fetch(`http://127.0.0.1:${this.devtoolsPort}/json`, {
+        signal: AbortSignal.timeout(DEVTOOLS_TIMEOUT_MS),
+      });
+      if (!res.ok) return null;
+      const targets = (await res.json()) as Array<{ type?: string; url?: string }>;
+      const pages = targets.filter((t) => t.type === 'page' && typeof t.url === 'string');
+      if (pages.length === 0) return null;
+      // Any page on an error page counts — the kiosk should only have one.
+      return (pages.find((p) => p.url!.startsWith('chrome-error://')) ?? pages[0]).url!;
+    } catch {
+      return null;
+    }
+  }
+
   private writePairingPage(code: string, serverUrl: string): string {
     const html = `<!doctype html><html><head><meta charset="utf-8">
 <style>
@@ -124,4 +295,27 @@ export class ChromiumDisplay implements Display {
     fs.writeFileSync(file, html);
     return file;
   }
+}
+
+/** Does the target URL answer at all? Any HTTP response below 500 counts —
+ *  even a 404 means the network and server are back, so a relaunch will load
+ *  *something* other than Chromium's error page. A network error, timeout or
+ *  5xx (e.g. a proxy's 502 while the origin is down) means keep waiting. */
+async function isReachable(url: string): Promise<boolean> {
+  if (!/^https?:/i.test(url)) return true; // nothing to probe (e.g. file://)
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(REACHABILITY_TIMEOUT_MS),
+    });
+    await res.body?.cancel().catch(() => {});
+    return res.status < 500;
+  } catch {
+    return false;
+  }
+}
+
+/** Single-quote a value for the `sh -c` the kiosk command runs under. */
+function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
 }
