@@ -139,7 +139,12 @@ actually on screen, not just the desired content.
 them:
 - *App-level*: `apps/agent/src/self-update.ts` + `deploy/self-update.sh` —
   opt-in per device (`autoUpdate` column/`set_auto_update` command), git
-  force-syncs to `origin/main`, rebuilds, exits for systemd to restart.
+  force-syncs to `origin/main`, rebuilds, exits for systemd to restart. Both
+  it and `install.sh` use `npm install --no-save` so npm on the Pi doesn't
+  rewrite the tracked `package-lock.json` — a dirty checkout makes
+  `scripts/stamp-version.mjs` suffix `AGENT_VERSION` with `-dirty`. (The
+  update that first ships a change to `self-update.sh` still runs the Pi's
+  old copy, so the effect shows one update later.)
 - *OS-level*: `unattended-upgrades`, configured by `install.sh` from the
   config shipped at `apps/agent/deploy/52pisignage-unattended-upgrades` —
   security-only patches, daily check, synchronized 3 AM reboot across the

@@ -2,14 +2,17 @@
 
 Cloud-controlled Raspberry Pi digital signage. Each Pi drives a TV (currently a
 URL per screen), controlled from a web dashboard — with device grouping,
-scheduling, HDMI-CEC TV power, per-device health monitoring, per-TV zoom, and
-opt-in agent auto-update.
+scheduling, HDMI-CEC TV power, per-device health monitoring, per-TV zoom,
+opt-in agent auto-update, a kiosk watchdog that recovers from browser error
+pages, and an MCP endpoint so AI agents (Claude, ChatGPT) can monitor and
+control the fleet.
 
 ## Architecture
 
 ```
  React Dashboard  ──HTTPS──▶  Cloud Control Plane  ◀──WSS──  Pi Agent ──▶ Chromium kiosk
  (browser)        ◀──SSE───   (Node/Fastify + Turso)  cmds            │   libcec ──▶ TV
+ AI agents        ──MCP───▶   (/mcp, OAuth sign-in)
 ```
 
 - **Devices sit behind NAT/firewall.** Each Pi holds one persistent **outbound**
@@ -33,7 +36,9 @@ opt-in agent auto-update.
   Turso cloud (same `@libsql/client` driver, different `DATABASE_URL`).
 - **Fastify** + `@fastify/websocket`; SSE for dashboard live updates.
 - Hosting: **Railway** runs the server, which also serves the built React
-  dashboard from the same origin (one deploy, no CORS).
+  dashboard from the same origin (one deploy, no CORS). Service settings are
+  infrastructure-as-code in [`.railway/railway.ts`](.railway/railway.ts) — see
+  [DEPLOY.md](DEPLOY.md).
 
 ## Local development
 
@@ -117,6 +122,18 @@ first-boot hook runs the installer for you. Imager username **must** be `pi`. Se
 > server URL (`PISIGNAGE_SERVER`) are all auto-detected/defaulted and overridable
 > via env vars.
 
+### Kiosk watchdog
+
+If a page fails to load (network or server outage), Chromium stays open on its
+"This site can't be reached" page instead of retrying. The agent launches
+Chromium with a localhost-only DevTools port (`PISIGNAGE_DEVTOOLS_PORT`,
+default 9222) and its own profile, checks every 30s what the screen is actually
+showing, and relaunches the browser once the content URL answers again — never
+in a loop during an outage, with backoff if relaunching doesn't help. The
+result is reported as the **Screen** tile on each dashboard card (`OK` /
+`Error page` / `Unknown`), with a red banner when a player is stuck. Look for
+`[kiosk]` lines in `journalctl --user -u pisignage-agent` to see what it did.
+
 ## Security updates
 
 Every Pi runs Debian's `unattended-upgrades` (configured by `install.sh`,
@@ -139,6 +156,30 @@ Two caveats worth knowing:
 Each device's last successful update check and whether a reboot is pending are
 reported in its heartbeat and shown on the dashboard device card.
 
+## AI agents (MCP)
+
+The server exposes an [MCP](https://modelcontextprotocol.io) endpoint at
+`https://<your-server>/mcp` (also shown in the dashboard under **Settings →
+Connected AI apps**). Add it as a custom connector in Claude.ai or ChatGPT; it
+opens a PiSignage sign-in page where you log in with your dashboard account.
+
+| Tool | What it does |
+| --- | --- |
+| `fleet_summary` | Every player's status, all current alerts (most severe first), and server health in one call — use it for scheduled checks |
+| `get_player` | Full detail for one player by name |
+| `list_alerts` | Current problems across players and the server |
+| `server_health` | Server memory vs. its limit (with peak and growth), CPU, uptime, connected players |
+| `list_schedules` | Scheduled content and TV-power actions |
+| `restart_player_browser` | Relaunch one player's browser *(control)* |
+| `set_tv_power` | Turn one player's TV on/off *(control)* |
+
+The two control tools only exist if you leave **Allow controlling players**
+checked when signing in; uncheck it for read-only access. MCP tools only answer
+when asked, so for alerts, set up a scheduled task in your AI app that calls
+`fleet_summary` and reports anything not `ok`. Revoke an app any time from
+Settings → Connected AI apps (it's cut off immediately); control actions are
+logged on the server with an `[mcp]` prefix.
+
 ## Roadmap
 
 - **Phase 0 ✅** Monorepo scaffold, shared protocol, local dev loop.
@@ -156,13 +197,20 @@ reported in its heartbeat and shown on the dashboard device card.
 - **OS security updates ✅** `unattended-upgrades` on every Pi — daily
   security-only checks, synchronized 3 AM reboot; status surfaced on the
   dashboard. See [Security updates](#security-updates).
-- **Next** Email offline alerting and optional digital media content
-  (images/video/playlists).
+- **Kiosk watchdog ✅** Detects a player stuck on a browser error page,
+  recovers it once the content is reachable, and shows the real screen state on
+  the dashboard. See [Kiosk watchdog](#kiosk-watchdog).
+- **AI agents (MCP) ✅** OAuth-protected MCP endpoint for Claude/ChatGPT:
+  fleet health, alerts, server memory/CPU, browser restart and TV power. See
+  [AI agents (MCP)](#ai-agents-mcp).
+- **Next** Server-pushed alerts (email/Teams) without an AI agent, and optional
+  digital media content (images/video/playlists).
 
 ## The wire protocol
 
 Defined in `packages/shared/src/protocol.ts`. Device→server events: `hello`,
-`heartbeat` (carries CPU temp/uptime/memory/disk/throttle metrics plus
-`osUpdateCheckedAt`/`rebootPending`), `ack`. Server→device commands:
-`set_content` (carries `zoom`), `tv_power`, `reboot`, `refresh`, `ping`,
+`heartbeat` (carries CPU temp/uptime/memory/disk/throttle metrics,
+`osUpdateCheckedAt`/`rebootPending`, and `displayState` — what the kiosk is
+actually showing), `ack`. Server→device commands: `set_content` (carries
+`zoom`), `tv_power`, `tv_volume`, `reboot`, `refresh`, `ping`,
 `set_auto_update`. Pairing is plain HTTPS (the device has no token yet).

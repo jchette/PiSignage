@@ -64,3 +64,7 @@ the dashboard and you're done.
   (`unattended-upgrades`, same time across the fleet — see
   [README → Security updates](README.md#security-updates)). Don't schedule
   content that needs the screen live at that hour.
+- The kiosk runs with its own Chromium profile (in the agent's state dir) and
+  a localhost-only DevTools port, which the agent's watchdog uses to recover
+  from "This site can't be reached" pages — see
+  [README → Kiosk watchdog](README.md#kiosk-watchdog). Nothing to configure.
