@@ -131,7 +131,11 @@ skipped), a **page-health watchdog** in the same file polls a localhost-only
 DevTools port (`--remote-debugging-port`, which needs the dedicated
 `--user-data-dir` profile under the state dir) every 30s, and calls
 `refresh()` once the target URL answers again — never during an outage, with
-backoff if relaunching doesn't clear it. Its result goes up the heartbeat as
+backoff if relaunching doesn't clear it. It also catches a crashed renderer
+("Aw, Snap!" — same URL, browser still running, so neither of the above sees
+it) by asking the page to `Runtime.evaluate` `1+1` each tick; two misses in a
+row trigger the same relaunch. A crash is reported as `error-page`, not a new
+`DisplayState` value, so an older server's heartbeat parsing doesn't break. Its result goes up the heartbeat as
 `displayState` (`ok`/`error-page`/`unknown`) so the dashboard shows what's
 actually on screen, not just the desired content.
 

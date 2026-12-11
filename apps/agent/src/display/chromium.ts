@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import WebSocket from 'ws';
 import type { Content, DisplayState } from '@pisignage/shared';
 import { config } from '../config.js';
 import type { Display } from './index.js';
@@ -21,6 +22,11 @@ import type { Display } from './index.js';
  * again, so an ongoing outage doesn't cause a relaunch loop — with exponential
  * backoff if relaunching doesn't clear it.
  *
+ * The same watchdog also catches a crashed page renderer ("Aw, Snap!"), which
+ * the URL check can't: the URL stays the same and the browser process keeps
+ * running. Each tick asks the page to evaluate `1+1` over its DevTools socket;
+ * two unanswered ticks in a row count as a crash and get the same relaunch.
+ *
  * NOTE: the exact kiosk command is tuned live on the Pi 5 (PISIGNAGE_KIOSK_CMD).
  */
 /** Delay before relaunching a crashed kiosk browser (mild throttle vs. hot-loop). */
@@ -31,6 +37,10 @@ const WATCHDOG_INTERVAL_MS = 30_000;
 const LAUNCH_GRACE_MS = 20_000;
 const DEVTOOLS_TIMEOUT_MS = 3000;
 const REACHABILITY_TIMEOUT_MS = 8000;
+/** How long the page gets to answer a trivial Runtime.evaluate. */
+const RENDERER_PROBE_TIMEOUT_MS = 5000;
+/** Consecutive unresponsive-renderer ticks before treating it as crashed. */
+const CRASH_STRIKES_TO_RECOVER = 2;
 /** Backoff between recovery attempts that didn't clear the error page:
  *  30s, 1m, 2m, 4m, 8m, then capped at 10m. */
 const RECOVERY_BACKOFF_BASE_MS = 30_000;
@@ -56,6 +66,8 @@ export class ChromiumDisplay implements Display {
   private recoveryAttempts = 0;
   /** Earliest time the next recovery relaunch is allowed (backoff). */
   private nextRecoveryAt = 0;
+  /** Consecutive watchdog ticks where the page renderer didn't answer. */
+  private crashStrikes = 0;
 
   constructor() {
     const cmd = config.kioskCmd;
@@ -120,6 +132,7 @@ export class ChromiumDisplay implements Display {
     this.runningUrl = url;
     this.runningZoom = zoom;
     this.launchedAt = Date.now();
+    this.crashStrikes = 0;
     // Extra Chromium flags go in ahead of the URL — valid anywhere before the
     // trailing positional URL argument, so this works regardless of how a
     // custom PISIGNAGE_KIOSK_CMD orders its flags.
@@ -190,8 +203,30 @@ export class ChromiumDisplay implements Display {
 
     this.checking = true;
     try {
-      const pageUrl = await this.probePageUrl();
+      const page = await this.probePage();
       if (isStale()) return;
+      const pageUrl = page?.url ?? null;
+
+      // A crashed renderer ("Aw, Snap!") keeps the original URL and leaves the
+      // browser process running, so neither the URL check nor the exit respawn
+      // sees it. Ask the page itself to evaluate something: a dead renderer
+      // can't answer. Two consecutive failures (one tick apart) are required,
+      // so a page that's merely busy for a few seconds isn't relaunched.
+      let crashed = false;
+      if (page && !page.url.startsWith('chrome-error://') && page.wsUrl) {
+        const alive = await probeRendererAlive(page.wsUrl);
+        if (isStale()) return;
+        if (alive === 'crashed') {
+          this.crashStrikes += 1;
+          console.error(
+            `[kiosk] page renderer not responding (strike ${this.crashStrikes}/${CRASH_STRIKES_TO_RECOVER})`,
+          );
+          crashed = this.crashStrikes >= CRASH_STRIKES_TO_RECOVER;
+          if (!crashed) return;
+        } else if (alive === 'alive') {
+          this.crashStrikes = 0;
+        }
+      }
 
       const prev = this.displayState;
       if (pageUrl == null) {
@@ -204,7 +239,7 @@ export class ChromiumDisplay implements Display {
         return;
       }
 
-      if (!pageUrl.startsWith('chrome-error://')) {
+      if (!crashed && !pageUrl.startsWith('chrome-error://')) {
         if (prev === 'error-page') {
           console.log(
             `[kiosk] recovered: page healthy again after ${this.recoveryAttempts} relaunch(es) (${pageUrl})`,
@@ -218,10 +253,14 @@ export class ChromiumDisplay implements Display {
         return;
       }
 
+      // Reported as 'error-page' (not a new enum value) so older servers'
+      // heartbeat parsing keeps working mid-rollout.
       this.displayState = 'error-page';
       if (prev !== 'error-page') {
         console.error(
-          `[kiosk] detected browser error page (${pageUrl}) while showing ${content.url}`,
+          crashed
+            ? `[kiosk] detected crashed page renderer ("Aw, Snap!") while showing ${content.url}`
+            : `[kiosk] detected browser error page (${pageUrl}) while showing ${content.url}`,
         );
       }
 
@@ -258,19 +297,24 @@ export class ChromiumDisplay implements Display {
     }
   }
 
-  /** URL of the kiosk's page target per DevTools, or null if DevTools didn't
-   *  answer / reported no page. */
-  private async probePageUrl(): Promise<string | null> {
+  /** The kiosk's page target per DevTools (URL + its debugger socket), or null
+   *  if DevTools didn't answer / reported no page. */
+  private async probePage(): Promise<{ url: string; wsUrl?: string } | null> {
     try {
       const res = await fetch(`http://127.0.0.1:${this.devtoolsPort}/json`, {
         signal: AbortSignal.timeout(DEVTOOLS_TIMEOUT_MS),
       });
       if (!res.ok) return null;
-      const targets = (await res.json()) as Array<{ type?: string; url?: string }>;
+      const targets = (await res.json()) as Array<{
+        type?: string;
+        url?: string;
+        webSocketDebuggerUrl?: string;
+      }>;
       const pages = targets.filter((t) => t.type === 'page' && typeof t.url === 'string');
       if (pages.length === 0) return null;
       // Any page on an error page counts — the kiosk should only have one.
-      return (pages.find((p) => p.url!.startsWith('chrome-error://')) ?? pages[0]).url!;
+      const page = pages.find((p) => p.url!.startsWith('chrome-error://')) ?? pages[0];
+      return { url: page.url!, wsUrl: page.webSocketDebuggerUrl };
     } catch {
       return null;
     }
@@ -313,6 +357,60 @@ async function isReachable(url: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Can the page's renderer still run JavaScript? Attaches to the target's
+ *  DevTools socket and evaluates `1+1`. 'crashed' = connected but no sane
+ *  answer in time (or Chromium said the target crashed); 'unknown' = couldn't
+ *  even connect, which says nothing about the page. */
+function probeRendererAlive(wsUrl: string): Promise<'alive' | 'crashed' | 'unknown'> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let opened = false;
+    const sock = new WebSocket(wsUrl);
+    const finish = (result: 'alive' | 'crashed' | 'unknown') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sock.terminate();
+      } catch {
+        /* ignore */
+      }
+      resolve(result);
+    };
+    const timer = setTimeout(
+      () => finish(opened ? 'crashed' : 'unknown'),
+      RENDERER_PROBE_TIMEOUT_MS,
+    );
+    sock.on('open', () => {
+      opened = true;
+      sock.send(
+        JSON.stringify({
+          id: 1,
+          method: 'Runtime.evaluate',
+          params: { expression: '1+1', returnByValue: true },
+        }),
+      );
+    });
+    sock.on('message', (data) => {
+      try {
+        const msg = JSON.parse(String(data)) as {
+          id?: number;
+          method?: string;
+          error?: unknown;
+          result?: { result?: { value?: unknown } };
+        };
+        if (msg.method === 'Inspector.targetCrashed') finish('crashed');
+        else if (msg.id === 1)
+          finish(!msg.error && msg.result?.result?.value === 2 ? 'alive' : 'crashed');
+      } catch {
+        /* ignore unparseable frames */
+      }
+    });
+    sock.on('error', () => finish(opened ? 'crashed' : 'unknown'));
+    sock.on('close', () => finish(opened ? 'crashed' : 'unknown'));
+  });
 }
 
 /** Single-quote a value for the `sh -c` the kiosk command runs under. */
