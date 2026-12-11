@@ -1,10 +1,19 @@
 import WebSocket from 'ws';
-import { parseServerMessage, type Content, type DeviceMessage, type TvState } from '@pisignage/shared';
+import {
+  parseServerMessage,
+  type Content,
+  type DeviceMessage,
+  type TvState,
+} from '@pisignage/shared';
 import { adjustTvVolume, setTvPower } from './cec.js';
 import { config, wsUrl } from './config.js';
 import type { Display } from './display/index.js';
 import { collectMetrics } from './metrics.js';
 import { runSelfUpdate } from './self-update.js';
+
+/** First self-update check runs 2–10 minutes after auto-update is enabled. */
+const AUTO_UPDATE_FIRST_CHECK_MIN_MS = 2 * 60_000;
+const AUTO_UPDATE_FIRST_CHECK_JITTER_MS = 8 * 60_000;
 
 /**
  * Maintains the persistent outbound WebSocket to the cloud: sends hello +
@@ -114,13 +123,28 @@ export class Agent {
     }
   }
 
-  /** Start/stop the periodic self-update check. Idempotent. */
+  /** Start/stop the periodic self-update check. Idempotent.
+   *
+   *  The first check runs a few minutes after enabling (which also happens on
+   *  every agent start, via the server's set_auto_update replay), not one full
+   *  interval later. With only a fixed interval, any agent restart — reboot,
+   *  power blip, crash — reset the clock, so a device could go days without
+   *  ever checking. The random delay keeps the fleet from all pulling and
+   *  relaunching their kiosks at the same moment. */
   private setAutoUpdate(enabled: boolean): void {
     if (enabled && !this.autoUpdateTimer) {
-      console.log(`[agent] auto-update enabled (checking every ${config.autoUpdateCheckMs}ms)`);
-      this.autoUpdateTimer = setInterval(() => this.checkForUpdate(), config.autoUpdateCheckMs);
+      const firstDelay =
+        AUTO_UPDATE_FIRST_CHECK_MIN_MS + Math.random() * AUTO_UPDATE_FIRST_CHECK_JITTER_MS;
+      console.log(
+        `[agent] auto-update enabled (first check in ${Math.round(firstDelay / 1000)}s, then every ${config.autoUpdateCheckMs}ms)`,
+      );
+      this.autoUpdateTimer = setTimeout(() => {
+        this.autoUpdateTimer = setInterval(() => this.checkForUpdate(), config.autoUpdateCheckMs);
+        void this.checkForUpdate();
+      }, firstDelay);
     } else if (!enabled && this.autoUpdateTimer) {
       console.log('[agent] auto-update disabled');
+      // clearTimeout and clearInterval are interchangeable in Node.
       clearInterval(this.autoUpdateTimer);
       this.autoUpdateTimer = null;
     }

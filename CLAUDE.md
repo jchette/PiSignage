@@ -142,7 +142,10 @@ actually on screen, not just the desired content.
 **Fleet lifecycle has two independent update mechanisms**, don't conflate
 them:
 - *App-level*: `apps/agent/src/self-update.ts` + `deploy/self-update.sh` —
-  opt-in per device (`autoUpdate` column/`set_auto_update` command), git
+  opt-in per device (`autoUpdate` column/`set_auto_update` command; first
+  check 2–10 min after it's enabled — which includes every agent start, via
+  the reconnect replay — then every 6h; a bare 24h interval used to reset on
+  every agent restart and rarely fired), git
   force-syncs to `origin/main`, rebuilds, exits for systemd to restart. Both
   it and `install.sh` use `npm install --no-save` so npm on the Pi doesn't
   rewrite the tracked `package-lock.json` — a dirty checkout makes
