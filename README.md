@@ -129,7 +129,10 @@ If a page fails to load (network or server outage), Chromium stays open on its
 Chromium with a localhost-only DevTools port (`PISIGNAGE_DEVTOOLS_PORT`,
 default 9222) and its own profile, checks every 30s what the screen is actually
 showing, and relaunches the browser once the content URL answers again — never
-in a loop during an outage, with backoff if relaunching doesn't help. The
+in a loop during an outage, with backoff if relaunching doesn't help. It also
+catches a crashed page ("Aw, Snap!") — the URL doesn't change and the browser
+keeps running, so it asks the page to evaluate a trivial expression each check
+and relaunches after two unanswered checks in a row. The
 result is reported as the **Screen** tile on each dashboard card (`OK` /
 `Error page` / `Unknown`), with a red banner when a player is stuck. Look for
 `[kiosk]` lines in `journalctl --user -u pisignage-agent` to see what it did.
@@ -152,6 +155,14 @@ Two caveats worth knowing:
 - Debian's Chromium package doesn't have as fast a dedicated security channel
   as some other distros' browser packages, so patches can lag upstream Chrome
   by a bit. This gets the standard mechanism, not a same-day guarantee.
+- **Known gap (found 2026-12-10): Chromium is not actually being patched.**
+  Raspberry Pi OS ships Chromium from `archive.raspberrypi.com`, which the
+  default security-origins list doesn't cover. On pisignage-01, apt's history
+  shows Chromium updated only once (a manual full upgrade on 2026-07-30), never
+  by `unattended-upgrades`. Fixing it means adding that origin to
+  `Unattended-Upgrade::Origins-Pattern` (or a scheduled `apt-get install
+  --only-upgrade chromium`), plus restarting the kiosk after an upgrade, since
+  a running Chromium whose files are replaced on disk can crash its tabs.
 
 Each device's last successful update check and whether a reboot is pending are
 reported in its heartbeat and shown on the dashboard device card.
@@ -193,7 +204,8 @@ logged on the server with an `[mcp]` prefix.
 - **Per-TV zoom ✅** Chromium device-scale-factor per device — fixes tiny
   content on 4K panels.
 - **Agent auto-update ✅** Opt-in per device from the dashboard; the agent
-  periodically pulls, rebuilds, and restarts itself (off by default).
+  checks a few minutes after starting and then every 6 hours, and pulls,
+  rebuilds, and restarts itself when there's a new commit (off by default).
 - **OS security updates ✅** `unattended-upgrades` on every Pi — daily
   security-only checks, synchronized 3 AM reboot; status surfaced on the
   dashboard. See [Security updates](#security-updates).

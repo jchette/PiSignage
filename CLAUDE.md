@@ -158,7 +158,9 @@ them:
   fleet (not staggered — see README § Security updates for why). Agent
   reports `osUpdateCheckedAt`/`rebootPending` (probed from
   `/var/lib/apt/periodic/update-success-stamp` and `/run/reboot-required` in
-  `apps/agent/src/metrics.ts`) up through the heartbeat.
+  `apps/agent/src/metrics.ts`) up through the heartbeat. **Chromium is not
+  covered**: Pi OS ships it from `archive.raspberrypi.com`, outside the default
+  security origins, so it never auto-updates (see README § Security updates).
 
 **Provisioning** (`apps/agent/deploy/install.sh`) is the single source of
 truth for setting up a Pi — idempotent, safe to re-run to update. It's driven
