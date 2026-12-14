@@ -125,6 +125,15 @@ skip that flashes the kiosk and resets any client-side state the loaded page
 was keeping. A crashed Chromium process is auto-respawned after a fixed
 delay (`RESPAWN_DELAY_MS`). `showPairingCode`/`refresh` bypass the skip
 logic deliberately — they're explicit actions that should always reload.
+**The kiosk command runs under `sh -c`, so `launchUrl()` must pass the URL
+through `shellQuote()`**, and substitutes `{url}` with a function replacer
+(a string replacer reads `$&`/`$'` in a URL as patterns). Before this, an
+unquoted `&` in a URL (`display?court=1&mode=x`) backgrounded Chromium: the
+shell exited at once, the exit handler respawned every `RESPAWN_DELAY_MS`,
+and each respawn opened another tab in the running browser (~20/min) until
+Chromium fell over. The same hole let a dashboard URL run shell commands on
+the Pi. Don't wrap `{url}` in quotes in a custom `PISIGNAGE_KIOSK_CMD`: the
+extra flags are substituted there too and would become one argument.
 Because a failed page load leaves Chromium *running* on its
 `chrome-error://` page (no exit, so no respawn; same URL, so the replay is
 skipped), a **page-health watchdog** in the same file polls a localhost-only
