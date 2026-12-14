@@ -138,8 +138,16 @@ export class ChromiumDisplay implements Display {
     // custom PISIGNAGE_KIOSK_CMD orders its flags.
     const flags = [this.extraFlags];
     if (zoom !== 1) flags.push(`--force-device-scale-factor=${zoom}`);
-    const target = `${flags.filter(Boolean).join(' ')} ${url}`.trim();
-    const cmd = config.kioskCmd.replace('{url}', target);
+    // The URL is quoted because the command runs under `sh -c`. Unquoted, a
+    // `&` in a query string (`display?court=1&mode=x`) backgrounded the browser,
+    // so the shell exited at once, the exit handler respawned it 3s later, and
+    // every respawn opened another Chromium tab, about 20 a minute, until
+    // Chromium collapsed. It also let a URL from the dashboard run arbitrary
+    // shell commands on the Pi (`;`, `$( )`, backticks).
+    const target = `${flags.filter(Boolean).join(' ')} ${shellQuote(url)}`.trim();
+    // Function replacer: a string replacement would treat `$&`, `$'` etc. in
+    // the URL as replacement patterns.
+    const cmd = config.kioskCmd.replace('{url}', () => target);
     // Launch via shell (so the command template works as written) and detached,
     // which puts chromium in its own process group we can kill wholesale.
     const child = spawn(cmd, { shell: true, detached: true, stdio: 'inherit' });
